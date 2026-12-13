@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heaven — dengerin bareng, jarak jauh</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;600;800&display=swap" rel="stylesheet">
+<script src="/theme.js"></script><link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="top"><span class="logo">Heaven</span><button class="ghost" onclick="toggleTheme()">Ganti tema</button></div>
+<main class="hero">
+  <h1 class="mark">Heaven</h1>
+  <p class="lead">Putar lagu YouTube, dengerin barengan di waktu yang sama. Tanpa akun, tanpa langganan.</p>
+  <button id="new">Bikin room</button>
+  <form class="join row" id="joinForm">
+    <input id="code" placeholder="Tempel link atau kode room" aria-label="Link atau kode room">
+    <button class="ghost" type="submit">Gabung</button>
+  </form>
+  <p class="small" style="margin-top:2rem">Video tetap tampil lewat player resmi YouTube.</p>
+</main>
+<script>
+document.getElementById('new').onclick = async () => {
+  const { id } = await (await fetch('/api/new')).json();
+  location.href = '/r/' + id;
+};
+document.getElementById('joinForm').onsubmit = (e) => {
+  e.preventDefault();
+  const v = document.getElementById('code').value.trim();
+  const m = v.match(/([a-z0-9]{4,12})\/?$/i);
+  if (m) location.href = '/r/' + m[1].toLowerCase();
+};
+</script>
+</body>
+</html>

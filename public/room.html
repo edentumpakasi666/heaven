@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="id">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Room — Heaven</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;600;800&display=swap"
+    rel="stylesheet">
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/style.css">
+</head>
+
+<body>
+  <div class="top">
+    <a class="logo" href="/">Heaven</a>
+    <div class="row"><button class="ghost" id="copy">Salin link room</button><button class="ghost"
+        onclick="toggleTheme()">Ganti tema</button></div>
+  </div>
+
+  <div class="room">
+    <section class="stage">
+      <div class="video">
+        <div class="empty" id="empty">
+          <p>Belum ada lagu.<br>Tempel link YouTube di bawah, semua orang di room ikut dengar.</p>
+        </div>
+        <div id="player"></div>
+      </div>
+      <form class="row" id="loadForm">
+        <input id="url" placeholder="Tempel link YouTube" aria-label="Link YouTube">
+        <button type="submit">Putar</button>
+      </form>
+      <p class="err" id="err" role="status"></p>
+      <details>
+        <summary>Dengerin lewat HP</summary>
+        <ul>
+          <li>Buka lewat browser, lalu aktifkan <b>Desktop site</b> dari menu browser supaya audio tidak mati saat
+            pindah app atau layar dikunci.</li>
+          <li>Brave dan Firefox biasanya lebih bandel soal ini daripada browser bawaan.</li>
+          <li>Kalau audio berhenti sendiri, buka lagi tab Heaven. Posisi lagu akan menyusul otomatis.</li>
+        </ul>
+      </details>
+    </section>
+
+    <aside class="chat">
+      <h2><span>Obrolan</span><span id="count" class="small"></span></h2>
+      <div id="log" aria-live="polite"></div>
+      <form id="chatForm"><input id="msg" placeholder="Ketik pesan" maxlength="300" aria-label="Pesan"
+          autocomplete="off"><button type="submit">Kirim</button></form>
+    </aside>
+  </div>
+
+  <dialog id="nameDlg">
+    <form id="nameForm" method="dialog">
+      <h2 style="margin-top:0">Masuk room</h2>
+      <p class="small">Pakai nama panggilan aja, tidak perlu akun.</p>
+      <input id="nameInput" maxlength="24" placeholder="Nama panggilan" required aria-label="Nama panggilan">
+      <p style="margin-bottom:0"><button type="submit">Masuk</button></p>
+    </form>
+  </dialog>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/room.js"></script>
+  <script src="https://www.youtube.com/iframe_api" async></script>
+</body>
+
+</html>
