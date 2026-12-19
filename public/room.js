@@ -12,8 +12,9 @@ let isSyncing = false;     // true = perubahan player ini dari sinkronisasi, jan
 let syncTimer;
 let corrections = 0, lastCorrectionAt = 0;
 let lastT = 0, lastTAt = Date.now(), lastPlaying = false; // sampel posisi lokal, untuk mendeteksi seek manual
+let queueState = { queue: [], index: 0 };
 let name = '';
-try { name = localStorage.getItem('heaven-name') || ''; } catch { }
+try { name = localStorage.getItem('heaven-name') || ''; } catch {}
 
 // ---------- Jam server ----------
 // updatedAt dibuat dari Date.now() milik server. Kalau jam HP/laptop berbeda beberapa ratus ms,
@@ -52,13 +53,18 @@ const lock = (ms = 1500) => {
   syncTimer = setTimeout(() => (isSyncing = false), ms);
 };
 
-function parseId(u) {
+// Mengenali link video dan/atau playlist. Playlist "Mix" (RD...) bersifat dinamis, jadi diabaikan.
+function parseInput(u) {
   try {
     const x = new URL(u.trim());
-    if (x.hostname === 'youtu.be') return x.pathname.slice(1, 12);
-    if (x.searchParams.get('v')) return x.searchParams.get('v').slice(0, 11);
-    const m = x.pathname.match(/\/(embed|shorts|live)\/([\w-]{11})/);
-    return m ? m[2] : null;
+    let videoId = null;
+    if (x.hostname === 'youtu.be') videoId = x.pathname.slice(1, 12);
+    else if (x.searchParams.get('v')) videoId = x.searchParams.get('v').slice(0, 11);
+    else { const m = x.pathname.match(/\/(embed|shorts|live)\/([\w-]{11})/); if (m) videoId = m[2]; }
+    let list = x.searchParams.get('list');
+    if (list && /^RD/.test(list)) list = null;
+    if (!videoId && !list) return null;
+    return { videoId, list };
   } catch { return null; }
 }
 
@@ -131,7 +137,7 @@ function apply(s) {
 function publish(action) {
   const currentTime = player.getCurrentTime();
   const playing = action === 'seek' ? last.playing : action === 'play';
-  last = { videoId: last.videoId, playing, currentTime, updatedAt: serverNow() };
+  last = { videoId: last.videoId, playing, currentTime, updatedAt: serverNow(), index: last.index };
   corrections = 0;
   socket.emit(action, { currentTime });
   sample();
@@ -148,6 +154,9 @@ function onState(e) {
     sample();
   } else if (e.data === YT.PlayerState.PAUSED) {
     if (!isSyncing && joined && last.playing) publish('pause');
+  } else if (e.data === YT.PlayerState.ENDED) {
+    // Lagu habis: semua client minta 'next', server hanya memproses yang pertama.
+    if (joined && queueState.index + 1 < queueState.queue.length) socket.emit('next', { from: last.index });
   }
 }
 
@@ -159,6 +168,7 @@ setInterval(() => {
 
 // ---------- Socket ----------
 socket.on('state', apply);
+socket.on('queue', (q) => { queueState = q; renderQueue(); });
 socket.on('presence', (n) => ($('#count').textContent = n + ' di room'));
 socket.on('history', (list) => { $('#log').innerHTML = ''; list.forEach(addMsg); });
 socket.on('chat', addMsg);
@@ -186,13 +196,108 @@ function addLine(cls, text, who) {
 function addMsg(m) { addLine('m', m.text, m.name); }
 
 // ---------- UI ----------
-$('#loadForm').onsubmit = (e) => {
-  e.preventDefault();
-  const id = parseId($('#url').value);
-  if (!id) { $('#err').textContent = 'Link YouTube tidak dikenali. Contoh: https://youtu.be/xxxxxxxxxxx'; return; }
-  socket.emit('load', { videoId: id });
+// ---------- Playlist & antrean ----------
+// Playlist dibaca lewat player pembantu (resmi, via IFrame API) yang tampil sebentar selama memuat.
+function resolvePlaylist(list) {
+  return new Promise((resolve, reject) => {
+    const box = $('#resolver');
+    box.innerHTML = '<div id="resolverPlayer"></div>';
+    box.hidden = false;
+    let done = false, rp;
+    const finish = (fn, v) => {
+      if (done) return;
+      done = true;
+      clearTimeout(to);
+      try { rp.destroy(); } catch {}
+      box.hidden = true;
+      fn(v);
+    };
+    const to = setTimeout(() => finish(reject), 12000);
+    rp = new YT.Player('resolverPlayer', {
+      width: 200, height: 200,
+      events: {
+        onReady: () => rp.cuePlaylist({ listType: 'playlist', list }),
+        onStateChange: () => {
+          const ids = rp.getPlaylist && rp.getPlaylist();
+          if (ids && ids.length) finish(resolve, ids.slice(0, 200));
+        },
+        onError: () => finish(reject),
+      },
+    });
+  });
+}
+
+async function submitUrl(mode) {
+  const p = parseInput($('#url').value);
+  if (!p) { $('#err').textContent = 'Link YouTube tidak dikenali. Contoh: https://youtu.be/xxxxxxxxxxx'; return; }
+  let ids, start = 0;
+  if (p.list) {
+    if (!(window.YT && YT.Player)) { $('#err').textContent = 'Player YouTube belum siap, coba lagi sebentar.'; return; }
+    $('#err').textContent = 'Memuat playlist...';
+    try { ids = await resolvePlaylist(p.list); }
+    catch { $('#err').textContent = 'Playlist tidak bisa dimuat. Pastikan statusnya publik atau tidak publik (bukan privat).'; return; }
+    if (p.videoId && ids.includes(p.videoId)) start = ids.indexOf(p.videoId);
+  } else ids = [p.videoId];
+  $('#err').textContent = '';
+  if (mode === 'add') socket.emit('queue:add', { ids });
+  else socket.emit('load', { ids, start });
   $('#url').value = '';
-};
+}
+$('#loadForm').onsubmit = (e) => { e.preventDefault(); submitUrl('play'); };
+$('#addBtn').onclick = () => submitUrl('add');
+$('#prevBtn').onclick = () => socket.emit('prev');
+$('#nextBtn').onclick = () => socket.emit('next', { from: queueState.index });
+$('#clearBtn').onclick = () => socket.emit('queue:clear');
+
+// Judul diambil best-effort lewat noembed.com. Kalau gagal, tampil "Lagu N".
+const titles = new Map();
+let titleJobs = 0;
+async function fillTitles() {
+  const need = [...new Set(queueState.queue)].filter((id) => !titles.has(id));
+  const worker = async () => {
+    while (need.length) {
+      const id = need.shift();
+      titles.set(id, null);
+      try {
+        const r = await fetch('https://noembed.com/embed?url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id));
+        const t = (await r.json()).title;
+        if (t) { titles.set(id, t); document.querySelectorAll(`[data-id="${id}"] .t`).forEach((el) => (el.textContent = t)); }
+      } catch {}
+    }
+  };
+  if (titleJobs) return;
+  titleJobs = 4;
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  titleJobs = 0;
+}
+
+function renderQueue() {
+  const { queue, index } = queueState;
+  $('#qCount').textContent = queue.length ? ` (${queue.length})` : '';
+  const ol = $('#queue');
+  ol.innerHTML = '';
+  queue.forEach((id, i) => {
+    const li = document.createElement('li');
+    li.dataset.id = id;
+    if (i === index) li.className = 'cur';
+    const b = document.createElement('button');
+    b.type = 'button';
+    if (i === index) b.setAttribute('aria-current', 'true');
+    const img = document.createElement('img');
+    img.src = `https://i.ytimg.com/vi/${id}/default.jpg`; img.alt = ''; img.loading = 'lazy';
+    const t = document.createElement('span');
+    t.className = 't';
+    t.textContent = titles.get(id) || `Lagu ${i + 1}`;
+    b.append(img, t);
+    b.onclick = () => socket.emit('queue:jump', { index: i });
+    li.append(b);
+    ol.append(li);
+  });
+  const cur = ol.querySelector('.cur');
+  if (cur) cur.scrollIntoView({ block: 'nearest' });
+  fillTitles();
+}
+
 $('#chatForm').onsubmit = (e) => {
   e.preventDefault();
   const text = $('#msg').value.trim();
@@ -211,7 +316,7 @@ $('#nameInput').value = name;
 dlg.showModal();
 $('#nameForm').onsubmit = () => {
   name = $('#nameInput').value.trim().slice(0, 24) || 'anon';
-  try { localStorage.setItem('heaven-name', name); } catch { }
+  try { localStorage.setItem('heaven-name', name); } catch {}
   joined = true;
   if (socket.connected) clockP.then(sendJoin); // kalau belum connect, handler 'connect' yang join
 };
